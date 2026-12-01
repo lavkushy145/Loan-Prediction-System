@@ -1,73 +1,85 @@
-# Loan Eligibility Prediction | Machine Learning
+# Loan Classification | Responsible AI & MLOps Audit
 
-![Python](https://img.shields.io/badge/Python-3776AB?logo=python&logoColor=white) ![Streamlit](https://img.shields.io/badge/Streamlit-FF4B4B?logo=streamlit&logoColor=white) ![scikit-learn](https://img.shields.io/badge/scikit--learn-F7931E?logo=scikitlearn&logoColor=white)
+![Python](https://img.shields.io/badge/Python-3.11-3776AB?logo=python&logoColor=white) ![scikit-learn](https://img.shields.io/badge/scikit--learn-Classification-F7931E?logo=scikitlearn&logoColor=white) ![Streamlit](https://img.shields.io/badge/Streamlit-Audit_Dashboard-FF4B4B?logo=streamlit&logoColor=white)
 
-An academic semester-five project-based learning (PBL) prototype for binary loan eligibility classification using tabular data. It combines exploratory analysis, classifier comparison and a Streamlit interface.
+An educational, offline retrospective audit of historical loan-status labels. Originally a semester-five PBL project, this revision demonstrates reproducible classification evaluation, global explainability, subgroup disparity analysis and continuous integration.
 
-**Research and educational demonstration only — not a real lending decision system.**
+**Not a creditworthiness assessment, underwriting service or loan approval system. Do not use it to make decisions about real applicants.**
 
-## Technical implementation
+## Dataset and methodology
 
-- Python, pandas and NumPy for tabular analysis.
-- Matplotlib and Seaborn for exploratory visualization.
-- scikit-learn classifiers, including Logistic Regression, Decision Tree, SVM, KNN, Naive Bayes, LDA and Random Forest in the analysis notebook.
-- The notebook fits Logistic Regression and saves it using pickle; the Streamlit application loads the model artifact.
-- Evaluation code includes accuracy, confusion matrix and classification report.
+The existing `train.csv` contains 614 labelled records (422 Y, 192 N); `test.csv` contains 367 unlabelled records and is excluded from training, preprocessing and evaluation. The dataset's provenance, units, label semantics and reuse rights need independent verification. Historical approval labels are not observed repayment outcomes.
+
+| Component | Implementation |
+| --- | --- |
+| Predictors | ApplicantIncome, CoapplicantIncome, LoanAmount, Loan_Amount_Term, Credit_History |
+| Audit-only attributes | Gender, Married |
+| Excluded | Loan_ID, other demographic/context fields and the target |
+| Target | Historical Loan_Status (Y/N) |
+| Evaluation | Stratified 75/25 split; seed 42 |
+| Model selection | Five-fold stratified training-only CV by ROC-AUC |
+| Models | Prior baseline, balanced logistic regression, balanced random forest |
+| Preprocessing | Fold-local median/mode imputation and scaling |
+| Holdout metrics | Accuracy, balanced accuracy, precision, recall, F1, ROC-AUC, average precision, Brier score and confusion matrix |
+| Explainability | Global permutation importance, 10 repeats, held-out ROC-AUC drop |
+| Fairness | Aggregate predicted positive rate, TPR, FPR and observed historical positive rate by audit group |
 
 ```mermaid
-flowchart LR
-    A[Training CSV] --> B[Analysis notebook]
-    B --> C[Classifier evaluation]
-    C --> D[Serialized logistic regression]
-    D --> E[Streamlit demo]
+flowchart TD
+  A[Historical labelled data] --> B[Schema validation]
+  B --> C[Stratified split]
+  C --> D[Training-only CV]
+  D --> E[Select and refit classifier]
+  C --> F[Holdout]
+  E --> G[Aggregate evaluation]
+  F --> G
+  G --> H[Global permutation importance]
+  G --> I[Group disparity audit]
+  H --> J[JSON report and dashboard]
+  I --> J
 ```
 
-## Project structure
+## Fairness and explainability limitations
 
-```text
-Loan-Prediction-System/
-  LP_analysis.ipynb    # EDA, modeling and evaluation
-  LP_streamlit.py      # Interactive inference demonstration
-  Model/ML_Model.pkl   # Existing serialized model
-  train.csv            # Training dataset
-  test.csv             # Test dataset
-  bank.jpg             # Interface asset
-```
+- Removing demographic predictors is not sufficient to guarantee fairness; remaining variables may proxy protected attributes.
+- Group rates are suppressed for groups with fewer than 20 holdout records. TPR/FPR additionally require at least 10 relevant observations. Gaps are calculated only when at least two rates are reportable.
+- The audit is descriptive, has no statistical confidence intervals, and is not a legal or fairness certification. Small and intersectional groups cannot be reliably assessed here.
+- Threshold 0.5 is fixed solely for retrospective metric computation; no threshold is optimized for actual lending.
+- Permutation importance is a global model diagnostic, not causal evidence or an individual explanation.
+- Brier score measures probability error against historical labels; it does not establish calibrated repayment risk.
+- A holdout from previously studied historical data is not independent external validation. Unique record IDs do not establish unique borrowers.
+- No trained model artifact, individual prediction endpoint or applicant scoring UI is produced. Only aggregate reports are exported.
 
 ## Run locally
 
-The original project documents Python 3.10.3. Use a separate environment with compatible package versions; exact versions are not recorded.
+Python 3.11 is the configured CI environment. Direct dependency versions are pinned.
 
 ```bash
 git clone https://github.com/lavkushy145/Loan-Prediction-System.git
 cd Loan-Prediction-System
-python -m venv .venv
+python3.11 -m venv .venv
 source .venv/bin/activate
-python -m pip install pandas numpy scikit-learn streamlit pillow matplotlib seaborn jupyter
+python -m pip install -r requirements-dev.txt
+python -m pytest -q
+python loan_audit.py --output audit_runs/local
 python -m streamlit run LP_streamlit.py
 ```
 
-On Windows use `.venv\Scripts\activate`. Run from the project root. The notebook contains a machine-specific working-directory path which must be removed or adapted before rerunning.
+On Windows activate with `.venv\Scripts\activate`. Choose a new output directory for subsequent runs; the dashboard reads `audit_runs/local/report.json` by default.
 
-**Model artifact warning:** pickle can execute arbitrary code during deserialization. Load only trusted, verified artifacts; otherwise review and retrain the model locally. Package-version mismatches may prevent loading.
+## Experiment outputs
 
-## Evaluation and responsible use
+- `report.json`: aggregate CV, holdout, baseline, permutation importance and group audit metrics.
+- `manifest.json`: input SHA-256, feature contract, dataset size and software versions.
 
-No new model metrics are reported here because the original experiment has not been independently rerun. Further work should validate preprocessing, feature order, category mapping, loan-term units and the meaning of the credit-history field before reporting results.
+No new metrics are hardcoded. GitHub Actions runs tests, the full labelled-data audit and a dashboard smoke test, then uploads the aggregate report files.
 
-The prototype uses demographic attributes and requests account number and name. Do not enter real personal or financial information. Any real lending application would require separate fairness, privacy, security and regulatory review. The interface output is a model demonstration, not a bank approval or rejection.
+## Repository structure
 
-## Engineering roadmap
+- `loan_audit.py`: offline classification evaluation and report CLI.
+- `LP_streamlit.py`: aggregate-only responsible ML dashboard.
+- `tests/test_loan_audit.py`: evaluation, validation, attribute isolation and report tests.
+- `.github/workflows/ci.yml`: automated quality workflow.
+- `requirements*.txt`: runtime and testing dependencies.
 
-- [ ] Replace machine-specific paths with repository-relative paths.
-- [ ] Pin dependencies and implement a single preprocessing/model pipeline.
-- [ ] Add stratified evaluation, precision, recall, F1 and calibration checks.
-- [ ] Verify training/inference feature parity and remove unnecessary personal inputs.
-- [ ] Add automated tests and a reproducible training command.
-- [ ] Document dataset provenance and licensing.
-
-## Original application screenshots
-
-![Screenshot (44)](https://user-images.githubusercontent.com/111149835/209828599-a5b4bf79-628e-4f79-9647-19fe0bdc1681.png)
-
-![Screenshot (45)](https://user-images.githubusercontent.com/111149835/209828668-ddda61c5-a60b-40fd-a07c-862e7c203901.png)
+The original notebook, CSVs and legacy pickle remain for historical reference. The revised code never deserializes the legacy pickle or requests a name, account number or applicant details. Do not run legacy scoring code on real applicants. SHAP/LIME, formal fairness mitigation, full dependency locking and production deployment are not implemented or claimed.
