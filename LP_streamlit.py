@@ -1,99 +1,43 @@
+"""Aggregate-only educational dashboard; no individual applicant inference."""
+import json
+from pathlib import Path
+import pandas as pd
 import streamlit as st
-from PIL import Image
-import pickle
 
+st.set_page_config(page_title="Responsible ML Audit", layout="wide")
+st.title("Loan Classification | Responsible ML Audit")
+st.warning("Historical-label research only. Not a creditworthiness assessment or loan approval system.")
+path = Path("audit_runs/local/report.json")
+if not path.is_file():
+    st.info("Generate the aggregate report: python loan_audit.py --output audit_runs/local")
+    st.stop()
+try:
+    report = json.loads(path.read_text())
+except (OSError, ValueError):
+    st.error("Report unavailable or invalid.")
+    st.stop()
 
-model = pickle.load(open('./Model/ML_Model.pkl', 'rb'))
-
-def run():
-    img1 = Image.open('bank.jpg')
-    img1 = img1.resize((156,145))
-    st.image(img1,use_column_width=False)
-    st.title("Bank Loan Prediction using Machine Learning")
-
-    ## Account No
-    account_no = st.text_input('Account number')
-
-    ## Full Name
-    fn = st.text_input('Full Name')
-
-    ## For gender
-    gen_display = ('Female','Male')
-    gen_options = list(range(len(gen_display)))
-    gen = st.selectbox("Gender",gen_options, format_func=lambda x: gen_display[x])
-
-    ## For Marital Status
-    mar_display = ('No','Yes')
-    mar_options = list(range(len(mar_display)))
-    mar = st.selectbox("Marital Status", mar_options, format_func=lambda x: mar_display[x])
-
-    ## No of dependets
-    dep_display = ('No','One','Two','More than Two')
-    dep_options = list(range(len(dep_display)))
-    dep = st.selectbox("Dependents",  dep_options, format_func=lambda x: dep_display[x])
-
-    ## For edu
-    edu_display = ('Not Graduate','Graduate')
-    edu_options = list(range(len(edu_display)))
-    edu = st.selectbox("Education",edu_options, format_func=lambda x: edu_display[x])
-
-    ## For emp status
-    emp_display = ('Job','Business')
-    emp_options = list(range(len(emp_display)))
-    emp = st.selectbox("Employment Status",emp_options, format_func=lambda x: emp_display[x])
-
-    ## For Property status
-    prop_display = ('Rural','Semi-Urban','Urban')
-    prop_options = list(range(len(prop_display)))
-    prop = st.selectbox("Property Area",prop_options, format_func=lambda x: prop_display[x])
-
-    ## For Credit Score
-    cred_display = ('Between 300 to 500','Above 500')
-    cred_options = list(range(len(cred_display)))
-    cred = st.selectbox("Credit Score",cred_options, format_func=lambda x: cred_display[x])
-
-    ## Applicant Monthly Income
-    mon_income = st.number_input("Applicant's Monthly Income($)",value=0)
-
-    ## Co-Applicant Monthly Income
-    co_mon_income = st.number_input("Co-Applicant's Monthly Income($)",value=0)
-
-    ## Loan AMount
-    loan_amt = st.number_input("Loan Amount",value=0)
-
-    ## loan duration
-    dur_display = ['2 Month','6 Month','8 Month','1 Year','16 Month']
-    dur_options = range(len(dur_display))
-    dur = st.selectbox("Loan Duration",dur_options, format_func=lambda x: dur_display[x])
-
-    if st.button("Submit"):
-        duration = 0
-        if dur == 0:
-            duration = 60
-        if dur == 1:
-            duration = 180
-        if dur == 2:
-            duration = 240
-        if dur == 3:
-            duration = 360
-        if dur == 4:
-            duration = 480
-        features = [[gen, mar, dep, edu, emp, mon_income, co_mon_income, loan_amt, duration, cred, prop]]
-        print(features)
-        prediction = model.predict(features)
-        lc = [str(i) for i in prediction]
-        ans = int("".join(lc))
-        if ans == 0:
-            st.error(
-                "Hello: " + fn +" || "
-                "Account number: "+account_no +' || '
-                'According to our Calculations, you will not get the loan from Bank'
-            )
-        else:
-            st.success(
-                "Hello: " + fn +" || "
-                "Account number: "+account_no +' || '
-                'Congratulations!! you will get the loan from Bank'
-            )
-
-run()
+st.caption(f"Training: {report['train_rows']} | Holdout: {report['holdout_rows']} | Seed: {report['seed']}")
+st.write("Selected by training-only cross-validation:", report["selected_model"])
+a, b, c = st.columns(3)
+a.metric("ROC-AUC", f"{report['holdout']['roc_auc']:.3f}")
+b.metric("Balanced accuracy", f"{report['holdout']['balanced_accuracy']:.3f}")
+c.metric("Brier score", f"{report['holdout']['brier']:.3f}")
+st.subheader("Model selection: training CV")
+st.dataframe(pd.DataFrame(report["cv"]).T[["mean_roc_auc", "std_roc_auc"]])
+st.subheader("Independent holdout")
+st.dataframe(pd.DataFrame({
+    "Selected": {k:v for k,v in report["holdout"].items() if k != "confusion_matrix"},
+    "Baseline": {k:v for k,v in report["baseline_holdout"].items() if k != "confusion_matrix"},
+}))
+st.write("Confusion matrix (historical negative/positive labels)")
+st.dataframe(pd.DataFrame(report["holdout"]["confusion_matrix"], index=["Actual N", "Actual Y"], columns=["Predicted N", "Predicted Y"]))
+st.subheader("Global explainability")
+st.bar_chart(pd.DataFrame(report["permutation_importance"]).T["mean_auc_drop"])
+st.caption("Permutation importance measures changes in holdout ROC-AUC; it is not causal or an individual explanation.")
+st.subheader("Group-wise fairness audit")
+for attribute, audit in report["fairness"].items():
+    st.markdown("**" + attribute + "**")
+    st.dataframe(pd.DataFrame(audit["groups"]).T)
+    st.write(audit["gaps"])
+st.caption("Rates are suppressed for groups below 20 records or conditional denominators below 10. Gaps are descriptive, not proof of fairness. Historical labels may encode discrimination.")
